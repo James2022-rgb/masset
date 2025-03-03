@@ -6,6 +6,7 @@
 #include <mutex>
 
 // project headers --------------------------------------
+#include "mbase/public/assert.h"
 #include "mbase/public/log/log.h"
 #include "mbase/public/tsa.h"
 
@@ -75,6 +76,8 @@ public:
     {
       mbase::LockGuard lock(ptr_mutex_);
       android_asset_manager = android_asset_manager_;
+
+      MBASE_ASSERT(android_asset_manager != nullptr);
     }
 
     AAsset* asset = AAssetManager_open(android_asset_manager, kResolvedPath.string().c_str(), AASSET_MODE_BUFFER);
