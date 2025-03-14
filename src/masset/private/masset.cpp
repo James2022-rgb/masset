@@ -11,7 +11,7 @@
 #include "mbase/public/tsa.h"
 
 // conditional c++ headers ------------------------------
-#if MBASE_PLATFORM_WINDOWS
+#if MBASE_PLATFORM_WINDOWS || MBASE_PLATFORM_LINUX
 # include <filesystem>
 # include <fstream>
 #endif
