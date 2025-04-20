@@ -82,7 +82,7 @@ public:
 
     AAsset* asset = AAssetManager_open(android_asset_manager, kResolvedPath.string().c_str(), AASSET_MODE_BUFFER);
     if (asset == nullptr) {
-      MBASE_LOG_ERROR("AssetManager::LoadAsset: AAssetManager_open failed: \"%s\"", kResolvedPath.string().c_str());
+      MBASE_LOG_ERROR("AssetManager::LoadAsset: AAssetManager_open failed: \"{}\"", kResolvedPath.string().c_str());
       return std::nullopt;
     }
 
@@ -93,7 +93,7 @@ public:
 
     int64_t read_size = AAsset_read(asset, file_buffer.data(), size);
     if (read_size != size) {
-      MBASE_LOG_ERROR("AssetManager::LoadAsset: AAsset_read failed: \"%s\"", kResolvedPath.string().c_str());
+      MBASE_LOG_ERROR("AssetManager::LoadAsset: AAsset_read failed: \"{}s\"", kResolvedPath.string().c_str());
       AAsset_close(asset);
       return std::nullopt;
     }
