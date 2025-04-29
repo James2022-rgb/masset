@@ -5,7 +5,7 @@
 #include <optional>
 #include <vector>
 
-#include "mbase/public/platform/platform.h"
+#include "mbase/public/platform.h"
 #include "mbase/public/access.h"
 
 #if MBASE_PLATFORM_ANDROID
