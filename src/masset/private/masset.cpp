@@ -7,7 +7,7 @@
 
 // project headers --------------------------------------
 #include "mbase/public/assert.h"
-#include "mbase/public/log/log.h"
+#include "mbase/public/log.h"
 #include "mbase/public/tsa.h"
 
 // conditional c++ headers ------------------------------
