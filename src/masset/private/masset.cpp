@@ -1,11 +1,12 @@
-// my header --------------------------------------------
+// TU header --------------------------------------------
 #include "masset/public/masset.h"
 
 // c++ headers ------------------------------------------
 #include <memory>
 #include <mutex>
+#include <chrono>
 
-// project headers --------------------------------------
+// public project headers  ------------------------------
 #include "mbase/public/assert.h"
 #include "mbase/public/log.h"
 #include "mbase/public/tsa.h"
@@ -29,7 +30,10 @@ static std::unique_ptr<IAssetManager> s_asset_manager;
 
 class AssetManager final : public IAssetManager {
 public:
-  [[nodiscard]] AssetManager() = default;
+  [[nodiscard]] AssetManager() {
+    std::chrono::system_clock::time_point const now = std::chrono::system_clock::now();
+    timestamp_ = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(now.time_since_epoch()).count());
+  }
   ~AssetManager() override = default;
   MBASE_DISALLOW_COPY_MOVE(AssetManager);
 
@@ -44,13 +48,53 @@ public:
   }
 #endif
 
+  bool GetAssetLastModifiedTime(char const* asset_path, uint64_t& out_last_modified_time) override {
+    std::string resolved_path_str = this->ResolveAssetPath(asset_path);
+
+#if MBASE_PLATFORM_WINDOWS || MBASE_PLATFORM_LINUX
+    {
+      std::filesystem::file_time_type ftime;
+      try {
+        ftime = std::filesystem::last_write_time(resolved_path_str);
+      }
+      catch (std::filesystem::filesystem_error const& e) {
+        MBASE_LOG_ERROR("AssetManager::GetAssetLastModifiedTime: Failed to get last_write_time for file: \"{}\". error: {}", resolved_path_str.c_str(), e.what());
+        return false;
+      }
+
+      std::chrono::utc_clock::time_point utc = std::chrono::file_clock::to_utc(ftime);
+      out_last_modified_time = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(utc.time_since_epoch()).count());
+      return true;
+    }
+#elif MBASE_PLATFORM_ANDROID
+
+    AAssetManager* android_asset_manager = nullptr;
+    {
+      mbase::LockGuard lock(ptr_mutex_);
+      android_asset_manager = android_asset_manager_;
+
+      MBASE_ASSERT(android_asset_manager != nullptr);
+    }
+
+    AAsset* asset = AAssetManager_open(android_asset_manager, resolved_path_str.c_str(), AASSET_MODE_BUFFER);
+    if (asset == nullptr) {
+      MBASE_LOG_ERROR("AssetManager::GetAssetLastModifiedTime: AAssetManager_open failed: \"{}\"", resolved_path_str.c_str());
+      return false;
+    }
+
+    AAsset_close(asset);
+
+    // On Android, we cannot get the last modified time of the asset files, unless we can use `AAsset_openFileDescriptor`, which is apparently not available for "compressed" files.
+    out_last_modified_time = timestamp_;
+    return true;
+#endif
+  }
+
   std::optional<std::vector<std::byte>> LoadAsset([[maybe_unused]] char const* asset_path) override {
 #if MBASE_PLATFORM_WINDOWS || MBASE_PLATFORM_LINUX
-    // Assume that the current working directory has the "assets" directory, and `asset_path` is relative to it.
-    std::filesystem::path const kRootPath = "assets";
-    std::filesystem::path const kResolvedPath = kRootPath / asset_path;
+    std::string resolved_path_str = this->ResolveAssetPath(asset_path);
 
-    std::fstream file(kResolvedPath, std::ios::in | std::ios::binary);
+    std::fstream file(resolved_path_str, std::ios::in | std::ios::binary);
     if (!file.is_open()) {
       return std::nullopt;
     }
@@ -68,9 +112,7 @@ public:
 
     return file_buffer;
 #elif MBASE_PLATFORM_ANDROID
-    // Assume that the install-time asset directory has the "assets" directory, and `asset_path` is relative to it.
-    std::filesystem::path const kRootPath = "assets";
-    std::filesystem::path const kResolvedPath = kRootPath / asset_path;
+    std::string resolved_path_str = this->ResolveAssetPath(asset_path);
 
     AAssetManager* android_asset_manager = nullptr;
     {
@@ -80,9 +122,9 @@ public:
       MBASE_ASSERT(android_asset_manager != nullptr);
     }
 
-    AAsset* asset = AAssetManager_open(android_asset_manager, kResolvedPath.string().c_str(), AASSET_MODE_BUFFER);
+    AAsset* asset = AAssetManager_open(android_asset_manager, resolved_path_str.c_str(), AASSET_MODE_BUFFER);
     if (asset == nullptr) {
-      MBASE_LOG_ERROR("AssetManager::LoadAsset: AAssetManager_open failed: \"{}\"", kResolvedPath.string().c_str());
+      MBASE_LOG_ERROR("AssetManager::LoadAsset: AAssetManager_open failed: \"{}\"", resolved_path_str.c_str());
       return std::nullopt;
     }
 
@@ -93,7 +135,7 @@ public:
 
     int64_t read_size = AAsset_read(asset, file_buffer.data(), size);
     if (read_size != size) {
-      MBASE_LOG_ERROR("AssetManager::LoadAsset: AAsset_read failed: \"{}s\"", kResolvedPath.string().c_str());
+      MBASE_LOG_ERROR("AssetManager::LoadAsset: AAsset_read failed: \"{}s\"", resolved_path_str.c_str());
       AAsset_close(asset);
       return std::nullopt;
     }
@@ -107,7 +149,80 @@ public:
 #endif
   }
 
+  bool LoadAssetEx(
+    char const* asset_path,
+    std::vector<std::byte>& out_bytes,
+    uint64_t& out_last_modified_time
+  ) override {
+#if MBASE_PLATFORM_WINDOWS || MBASE_PLATFORM_LINUX
+    std::string resolved_path_str = this->ResolveAssetPath(asset_path);
+
+    std::fstream file(resolved_path_str, std::ios::in | std::ios::binary);
+    if (!file.is_open()) {
+      return false;
+    }
+
+    std::streampos size = 0;
+    {
+      file.seekg(0, std::ios::end);
+      size = file.tellg();
+      file.seekg(0, std::ios::beg);
+    }
+
+    std::vector<std::byte> file_buffer;
+    file_buffer.resize(size);
+    file.read(reinterpret_cast<char*>(file_buffer.data()), size);
+
+    out_bytes = std::move(file_buffer);
+    {
+      std::filesystem::file_time_type ftime;
+      try {
+        ftime = std::filesystem::last_write_time(resolved_path_str);
+      }
+      catch (std::filesystem::filesystem_error const& e) {
+        MBASE_LOG_ERROR("AssetManager::LoadAssetEx: Failed to get last_write_time for file: \"{}\". error: {}", resolved_path_str, e.what());
+        return false;
+      }
+
+      std::chrono::utc_clock::time_point utc = std::chrono::file_clock::to_utc(ftime);
+      out_last_modified_time = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(utc.time_since_epoch()).count());
+    }
+
+    return true;
+#elif MBASE_PLATFORM_ANDROID
+    std::optional<std::vector<std::byte>> opt_bytes = LoadAsset(asset_path);
+    if (!opt_bytes.has_value()) {
+      return false;
+    }
+
+    out_bytes = std::move(opt_bytes.value());
+
+    // FIXME: On Android, we cannot get the last modified time of the asset files, unless we can use `AAsset_openFileDescriptor`, which is apparently not available for "compressed" files.
+    out_last_modified_time = timestamp_;
+    return true;
+#endif
+  }
+
 private:
+  std::string ResolveAssetPath(char const* asset_path) const {
+#if MBASE_PLATFORM_WINDOWS || MBASE_PLATFORM_LINUX
+    // Assume that the current working directory has the "assets" directory, and `asset_path` is relative to it.
+    std::filesystem::path const kRootPath = "assets";
+    std::filesystem::path const resolved_path = kRootPath / asset_path;
+    return resolved_path.string();
+#elif MBASE_PLATFORM_ANDROID
+    // Assume that the install-time asset directory has the "assets" directory, and `asset_path` is relative to it.
+    std::filesystem::path const kRootPath = "assets";
+    std::filesystem::path const resolved_path = kRootPath / asset_path;
+    return resolved_path.string();
+#else
+# error "AssetManager::ResolveAssetPath: Not implemented for this platform."
+#endif
+  }
+
+  /// Assumed timestamp in Unix time of the asset files. Currently just the time of the initialization.
+  uint64_t timestamp_ = 0;
+
   mbase::Lockable<std::mutex> ptr_mutex_;
 
 #if MBASE_PLATFORM_ANDROID

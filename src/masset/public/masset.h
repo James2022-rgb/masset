@@ -1,10 +1,12 @@
 #pragma once
 
+// c++ headers ------------------------------------------
 #include <cstddef>
 
 #include <optional>
 #include <vector>
 
+// public project headers  ------------------------------
 #include "mbase/public/platform.h"
 #include "mbase/public/access.h"
 
@@ -25,7 +27,15 @@ public:
   virtual void SetAndroidAssetManager(AAssetManager* android_asset_manager) = 0;
 #endif
 
+  virtual bool GetAssetLastModifiedTime(char const* asset_path, uint64_t& out_last_modified_time) = 0;
+
   virtual std::optional<std::vector<std::byte>> LoadAsset(char const* asset_path) = 0;
+
+  virtual bool LoadAssetEx(
+    char const* asset_path,
+    std::vector<std::byte>& out_bytes,
+    uint64_t& out_last_modified_time
+  ) = 0;
 
 protected:
   IAssetManager() = default;
