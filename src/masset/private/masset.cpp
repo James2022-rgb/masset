@@ -6,10 +6,8 @@
 #include <mutex>
 #include <chrono>
 
-// public project headers  ------------------------------
-#include "mbase/public/assert.h"
-#include "mbase/public/log.h"
-#include "mbase/public/tsa.h"
+// platform detection headers ---------------------------
+#include "mbase/public/platform.h"
 
 // conditional c++ headers ------------------------------
 #if MBASE_PLATFORM_WINDOWS || MBASE_PLATFORM_LINUX
@@ -17,10 +15,16 @@
 # include <fstream>
 #endif
 
-// conditional external headers --------------------------
+// conditional platform headers -------------------------
 #if MBASE_PLATFORM_ANDROID
+# include <jni.h>
 # include <android/asset_manager.h>
 #endif
+
+// public project headers  ------------------------------
+#include "mbase/public/assert.h"
+#include "mbase/public/log.h"
+#include "mbase/public/tsa.h"
 
 namespace masset {
 
@@ -45,6 +49,36 @@ public:
   void SetAndroidAssetManager(AAssetManager* android_asset_manager) override {
     mbase::LockGuard lock(ptr_mutex_);
     android_asset_manager_ = android_asset_manager;
+  }
+  void SetAndroidContextObject(uint64_t jni_env, uint64_t context_object) override {
+    JNIEnv* env = reinterpret_cast<JNIEnv*>(jni_env);
+
+    jclass context_class = env->GetObjectClass(reinterpret_cast<jobject>(context_object));
+    MBASE_LOG_WARN("SetAndroidContextObject: {}", __LINE__);
+    jmethodID get_package_manager_method = env->GetMethodID(context_class, "getPackageManager", "()Landroid/content/pm/PackageManager;");
+    MBASE_LOG_WARN("SetAndroidContextObject: {}", __LINE__);
+
+    MBASE_LOG_WARN("SetAndroidContextObject: {}", __LINE__);
+    jobject package_manager_object = env->CallObjectMethod(reinterpret_cast<jobject>(context_object), get_package_manager_method);
+    MBASE_LOG_WARN("SetAndroidContextObject: {}", __LINE__);
+    jclass package_manager_class = env->GetObjectClass(package_manager_object);
+
+    jmethodID get_package_info_method = env->GetMethodID(package_manager_class, "getPackageInfo", "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;");
+    jmethodID get_package_name_method = env->GetMethodID(context_class, "getPackageName", "()Ljava/lang/String;");
+    jstring package_name_string = static_cast<jstring>(env->CallObjectMethod(reinterpret_cast<jobject>(context_object), get_package_name_method));
+
+    jobject package_info_object = env->CallObjectMethod(package_manager_object, get_package_info_method, package_name_string, 0);
+    jclass package_info_class = env->GetObjectClass(package_info_object);
+
+    jfieldID first_install_time_field = env->GetFieldID(package_info_class, "firstInstallTime", "J");
+    jfieldID last_update_time_field = env->GetFieldID(package_info_class, "lastUpdateTime", "J");
+
+    jlong first_install_time = env->GetLongField(package_info_object, first_install_time_field);
+    jlong last_update_time = env->GetLongField(package_info_object, last_update_time_field);
+
+    timestamp_ = static_cast<uint64_t>(std::max(first_install_time, last_update_time) / 1000); // Convert from milliseconds to seconds.
+
+    MBASE_LOG_INFO("AssetManager: Android app timestamp: {}", timestamp_);
   }
 #endif
 

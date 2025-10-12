@@ -25,6 +25,7 @@ public:
 
 #if MBASE_PLATFORM_ANDROID
   virtual void SetAndroidAssetManager(AAssetManager* android_asset_manager) = 0;
+  virtual void SetAndroidContextObject(uint64_t jni_env, uint64_t context_object) = 0;
 #endif
 
   virtual bool GetAssetLastModifiedTime(char const* asset_path, uint64_t& out_last_modified_time) = 0;
