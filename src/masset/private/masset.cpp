@@ -19,6 +19,9 @@
 #if MBASE_PLATFORM_ANDROID
 # include <jni.h>
 # include <android/asset_manager.h>
+#elif MBASE_PLATFORM_WEB
+# include <emscripten/emscripten.h>
+# include <emscripten/fetch.h>
 #endif
 
 // public project headers  ------------------------------
@@ -121,6 +124,10 @@ public:
     // On Android, we cannot get the last modified time of the asset files, unless we can use `AAsset_openFileDescriptor`, which is apparently not available for "compressed" files.
     out_last_modified_time = timestamp_;
     return true;
+#elif MBASE_PLATFORM_WEB
+    // On Web, we cannot get the last modified time of the asset files.
+    out_last_modified_time = timestamp_;
+    return true;
 #endif
   }
 
@@ -177,6 +184,54 @@ public:
     AAsset_close(asset);
 
     return file_buffer;
+#elif MBASE_PLATFORM_WEB
+    std::string resolved_path_str = this->ResolveAssetPath(asset_path);
+
+    struct FetchContext {
+      std::atomic<bool> done{false};
+      std::atomic<bool> success{false};
+      std::vector<std::byte> data;
+    };
+
+    FetchContext ctx;
+
+    emscripten_fetch_attr_t attr;
+    emscripten_fetch_attr_init(&attr);
+    strcpy(attr.requestMethod, "GET");
+    attr.attributes = EMSCRIPTEN_FETCH_LOAD_TO_MEMORY;
+    attr.userData = &ctx;
+
+    attr.onsuccess = [](emscripten_fetch_t* fetch) {
+      FetchContext* ctx = static_cast<FetchContext*>(fetch->userData);
+      printf("Fetch succeeded: %s, %llu bytes\n", fetch->url, fetch->numBytes);
+      ctx->data.resize(fetch->numBytes);
+      memcpy(ctx->data.data(), fetch->data, fetch->numBytes);
+      ctx->success = true;
+      ctx->done = true;
+      emscripten_fetch_close(fetch);
+    };
+
+    attr.onerror = [](emscripten_fetch_t* fetch) {
+      FetchContext* ctx = static_cast<FetchContext*>(fetch->userData);
+      printf("Fetch failed: %s, HTTP status %d\n", fetch->url, fetch->status);
+      ctx->success = false;
+      ctx->done = true;
+      emscripten_fetch_close(fetch);
+    };
+
+    printf("Fetching asset: %s\n", resolved_path_str.c_str());
+    emscripten_fetch(&attr, resolved_path_str.c_str());
+
+    // Wait for completion using ASYNCIFY
+    while (!ctx.done) {
+      emscripten_sleep(10);
+    }
+
+    if (!ctx.success) {
+      return std::nullopt;
+    }
+
+    return std::move(ctx.data);
 #else
     MBASE_LOG_ERROR("AssetManager::LoadAsset: Not implemented for this platform.");
     return std::nullopt;
@@ -234,6 +289,58 @@ public:
     // FIXME: On Android, we cannot get the last modified time of the asset files, unless we can use `AAsset_openFileDescriptor`, which is apparently not available for "compressed" files.
     out_last_modified_time = timestamp_;
     return true;
+#elif MBASE_PLATFORM_WEB
+    std::string resolved_path_str = this->ResolveAssetPath(asset_path);
+
+    struct FetchContext {
+      std::atomic<bool> done{false};
+      std::atomic<bool> success{false};
+      std::vector<std::byte> data;
+    };
+
+    FetchContext ctx;
+
+    emscripten_fetch_attr_t attr;
+    emscripten_fetch_attr_init(&attr);
+    strcpy(attr.requestMethod, "GET");
+    attr.attributes = EMSCRIPTEN_FETCH_LOAD_TO_MEMORY;
+    attr.userData = &ctx;
+
+    attr.onsuccess = [](emscripten_fetch_t* fetch) {
+      FetchContext* ctx = static_cast<FetchContext*>(fetch->userData);
+      printf("Fetch succeeded: %s, %llu bytes\n", fetch->url, fetch->numBytes);
+      ctx->data.resize(fetch->numBytes);
+      memcpy(ctx->data.data(), fetch->data, fetch->numBytes);
+      ctx->success = true;
+      ctx->done = true;
+      emscripten_fetch_close(fetch);
+    };
+
+    attr.onerror = [](emscripten_fetch_t* fetch) {
+      FetchContext* ctx = static_cast<FetchContext*>(fetch->userData);
+      printf("Fetch failed: %s, HTTP status %d\n", fetch->url, fetch->status);
+      ctx->success = false;
+      ctx->done = true;
+      emscripten_fetch_close(fetch);
+    };
+
+    printf("Fetching asset: %s\n", resolved_path_str.c_str());
+    emscripten_fetch(&attr, resolved_path_str.c_str());
+
+    // Wait for completion using ASYNCIFY
+    while (!ctx.done) {
+      emscripten_sleep(10);
+    }
+
+    if (!ctx.success) {
+      return false;
+    }
+
+    out_bytes = std::move(ctx.data);
+
+    // On Web, we cannot get the last modified time of the asset files.
+    out_last_modified_time = timestamp_;
+    return true;
 #endif
   }
 
@@ -247,6 +354,11 @@ private:
 #elif MBASE_PLATFORM_ANDROID
     // Assume that the install-time asset directory has the "assets" directory, and `asset_path` is relative to it.
     std::filesystem::path const kRootPath = "assets";
+    std::filesystem::path const resolved_path = kRootPath / asset_path;
+    return resolved_path.string();
+#elif MBASE_PLATFORM_WEB
+    // Assume that the "assets" directory is served at the same level as the HTML file, and `asset_path` is relative to it.
+    static std::filesystem::path const kRootPath = "/assets"; // Root-relative path in the web server.
     std::filesystem::path const resolved_path = kRootPath / asset_path;
     return resolved_path.string();
 #else
