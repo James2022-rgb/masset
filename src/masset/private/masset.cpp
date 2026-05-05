@@ -2,6 +2,7 @@
 #include "masset/public/masset.h"
 
 // c++ headers ------------------------------------------
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <chrono>
@@ -11,7 +12,6 @@
 
 // conditional c++ headers ------------------------------
 #if MBASE_PLATFORM_WINDOWS || MBASE_PLATFORM_LINUX
-# include <filesystem>
 # include <fstream>
 #endif
 
@@ -352,7 +352,9 @@ private:
     std::filesystem::path const resolved_path = kRootPath / asset_path;
     return resolved_path.string();
 #elif MBASE_PLATFORM_ANDROID
-    // Assume that the install-time asset directory has the "assets" directory, and `asset_path` is relative to it.
+    // The APK packs assets under `assets/assets/`: the outer `assets/` is the
+    // standard APK assets root (implicit to AAssetManager_open), the inner
+    // `assets/` mirrors the desktop layout. So we still prepend "assets" here.
     std::filesystem::path const kRootPath = "assets";
     std::filesystem::path const resolved_path = kRootPath / asset_path;
     return resolved_path.string();
